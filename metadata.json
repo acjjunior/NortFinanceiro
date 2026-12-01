@@ -1,0 +1,10 @@
+{
+  "name": "RestôStock Flow",
+  "description": "Sistema multiempresa de gestão de estoque para redes gastronômicas com governança de lojas, marcas, divisões (cidades), grupos de redes, participação no negócio (%) e leitor de código de barras.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
