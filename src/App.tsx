@@ -1,22 +1,14 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { 
-  Building2, 
-  Package, 
-  ArrowLeftRight, 
-  Barcode, 
-  Plus, 
-  Layers, 
-  MapPin, 
-  CheckCircle2, 
-  AlertCircle,
-  ExternalLink,
-  ShieldCheck,
-  Zap,
-  Menu
-} from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { InventoryItem, MovementType, StockMovement, WarehouseLocation, Brand, Division, NetworkGroup } from './types/inventory';
 import { storageService } from './services/storage';
 import { soundManager } from './utils/sound';
+import { upsertById } from './utils/collections';
+import { useToast } from './hooks/useToast';
+import { useConfirm } from './hooks/useConfirm';
+import { useBarcodeKeyboardListener } from './hooks/useBarcodeKeyboardListener';
+import { Toast } from './components/Toast';
+import { MobileHeader } from './components/MobileHeader';
+import { AppFooter } from './components/AppFooter';
 
 import { Header } from './components/Header';
 import { StockStats } from './components/StockStats';
@@ -89,16 +81,7 @@ export default function App() {
   const [storeToDelete, setStoreToDelete] = useState<WarehouseLocation | null>(null);
 
   // General In-App Confirmation Modal (replacing window.confirm/alert for iframe safety)
-  const [genericConfirm, setGenericConfirm] = useState<{
-    isOpen: boolean;
-    title: string;
-    message: string;
-    detail?: string;
-    confirmLabel?: string;
-    cancelLabel?: string;
-    variant?: 'danger' | 'warning' | 'info';
-    onConfirm: () => void;
-  } | null>(null);
+  const { genericConfirm, confirm, closeConfirm } = useConfirm();
 
   // Brand, Division, NetworkGroup Modals
   const [isBrandModalOpen, setIsBrandModalOpen] = useState(false);
@@ -122,15 +105,7 @@ export default function App() {
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
 
   // Notification toast
-  const [toast, setToast] = useState<{ id: number; message: string; type: 'success' | 'info' | 'error' } | null>(null);
-
-  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
-    const id = Date.now();
-    setToast({ id, message, type });
-    setTimeout(() => {
-      setToast(prev => (prev?.id === id ? null : prev));
-    }, 3500);
-  };
+  const { toast, showToast } = useToast();
 
   // Sync with localStorage
   useEffect(() => {
@@ -203,15 +178,7 @@ export default function App() {
       return;
     }
 
-    setRecipes(prev => {
-      const idx = prev.findIndex(r => r.id === newRecipe.id);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = newRecipe;
-        return copy;
-      }
-      return [newRecipe, ...prev];
-    });
+    setRecipes(prev => upsertById(prev, newRecipe));
     showToast(`Ficha técnica "${newRecipe.name}" salva com sucesso!`);
   };
 
@@ -222,8 +189,7 @@ export default function App() {
     }
 
     const rec = recipes.find(r => r.id === recipeId);
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Ficha Técnica',
       message: `Tem certeza que deseja excluir a ficha técnica "${rec?.name || 'selecionada'}"? Esta ação removerá a receita, os insumos associados e os cálculos de CMV.`,
       confirmLabel: 'Sim, Excluir Ficha Técnica',
@@ -231,7 +197,7 @@ export default function App() {
       onConfirm: () => {
         setRecipes(prev => prev.filter(r => r.id !== recipeId));
         showToast('Ficha técnica excluída com sucesso!', 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
@@ -247,15 +213,7 @@ export default function App() {
       return;
     }
 
-    setSuppliers(prev => {
-      const idx = prev.findIndex(s => s.id === newSupplier.id);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = newSupplier;
-        return copy;
-      }
-      return [newSupplier, ...prev];
-    });
+    setSuppliers(prev => upsertById(prev, newSupplier));
   };
 
   const handleDeleteSupplier = (supplierId: string) => {
@@ -265,8 +223,7 @@ export default function App() {
     }
 
     const sup = suppliers.find(s => s.id === supplierId);
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Fornecedor',
       message: `Tem certeza que deseja excluir o cadastro do fornecedor "${sup?.tradeName || sup?.name || 'selecionado'}"? Esta ação não pode ser desfeita.`,
       confirmLabel: 'Sim, Excluir Fornecedor',
@@ -274,7 +231,7 @@ export default function App() {
       onConfirm: () => {
         setSuppliers(prev => prev.filter(s => s.id !== supplierId));
         showToast('Fornecedor excluído com sucesso!', 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
@@ -290,15 +247,7 @@ export default function App() {
       return;
     }
 
-    setPurchaseOrders(prev => {
-      const idx = prev.findIndex(o => o.id === orderToSave.id);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = orderToSave;
-        return copy;
-      }
-      return [orderToSave, ...prev];
-    });
+    setPurchaseOrders(prev => upsertById(prev, orderToSave));
   };
 
   const handleDeletePurchaseOrder = (orderId: string) => {
@@ -308,8 +257,7 @@ export default function App() {
     }
 
     const order = purchaseOrders.find(o => o.id === orderId);
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Pedido de Compra',
       message: `Tem certeza que deseja excluir o pedido de compra "${order?.orderNumber || 'selecionado'}" (${order?.supplierName}) no valor de R$ ${(order?.totalValue || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}? Esta ação não pode ser desfeita.`,
       confirmLabel: 'Sim, Excluir Pedido',
@@ -317,14 +265,13 @@ export default function App() {
       onConfirm: () => {
         setPurchaseOrders(prev => prev.filter(o => o.id !== orderId));
         showToast('Pedido de compra excluído com sucesso!', 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
 
   const handleReceivePurchaseOrder = (order: PurchaseOrder) => {
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: `Receber Pedido de Compra ${order.orderNumber}`,
       message: `Deseja confirmar o recebimento e dar entrada nos insumos na filial ${order.locationName}? Os saldos de estoque serão automaticamente atualizados.`,
       confirmLabel: 'Confirmar e Atualizar Estoque',
@@ -376,7 +323,7 @@ export default function App() {
         setMovements(prev => [...newMovements, ...prev]);
         soundManager.playSuccess();
         showToast(`Recebimento do pedido ${order.orderNumber} concluído com sucesso!`);
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
@@ -386,15 +333,7 @@ export default function App() {
   };
 
   const handleSaveAppUser = (newUser: AppUser) => {
-    setAppUsers(prev => {
-      const idx = prev.findIndex(u => u.id === newUser.id);
-      if (idx !== -1) {
-        const copy = [...prev];
-        copy[idx] = newUser;
-        return copy;
-      }
-      return [newUser, ...prev];
-    });
+    setAppUsers(prev => upsertById(prev, newUser));
   };
 
   const handleDeleteAppUser = (userId: string) => {
@@ -404,8 +343,7 @@ export default function App() {
     }
 
     const usr = appUsers.find(u => u.id === userId);
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Usuário',
       message: `Tem certeza que deseja remover o usuário "${usr?.name || 'selecionado'}"? O acesso será revogado imediatamente.`,
       confirmLabel: 'Sim, Excluir Usuário',
@@ -413,66 +351,32 @@ export default function App() {
       onConfirm: () => {
         setAppUsers(prev => prev.filter(u => u.id !== userId));
         showToast('Usuário excluído com sucesso!', 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
 
-  // Global Keyboard Shortcuts (F2 for Scanner, and hardware USB barcode reader listener)
-  const barcodeBufferRef = useRef<string>('');
-  const lastKeyTimeRef = useRef<number>(0);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // F2 hotkey to toggle camera scanner
-      if (e.key === 'F2') {
-        e.preventDefault();
-        setIsScannerOpen(prev => !prev);
-        return;
+  // Global keyboard: F2 toggles camera scanner; USB/Bluetooth barcode reader
+  useBarcodeKeyboardListener({
+    onToggleScanner: () => setIsScannerOpen(prev => !prev),
+    onBarcode: (scannedCode) => {
+      const found = items.find(
+        i => i.barcode === scannedCode || i.sku.toLowerCase() === scannedCode.toLowerCase()
+      );
+      if (found) {
+        soundManager.playSuccessBeep();
+        setDetailItem(found);
+        setIsDetailModalOpen(true);
+        showToast(`Código ${scannedCode} detectado via leitor USB: ${found.name}`);
+      } else {
+        soundManager.playErrorBeep();
+        setInitialBarcodeForNew(scannedCode);
+        setProductToEdit(null);
+        setIsProductModalOpen(true);
+        showToast(`Código ${scannedCode} lido não está cadastrado. Abrindo cadastro.`, 'info');
       }
-
-      // Check if user is typing in an input field
-      const target = e.target as HTMLElement;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
-        return;
-      }
-
-      // Hardware Barcode Scanner listener (USB/Bluetooth)
-      const now = Date.now();
-      if (now - lastKeyTimeRef.current > 100) {
-        barcodeBufferRef.current = '';
-      }
-      lastKeyTimeRef.current = now;
-
-      if (e.key === 'Enter') {
-        const scannedCode = barcodeBufferRef.current.trim();
-        if (scannedCode.length >= 4) {
-          e.preventDefault();
-          const found = items.find(
-            i => i.barcode === scannedCode || i.sku.toLowerCase() === scannedCode.toLowerCase()
-          );
-          if (found) {
-            soundManager.playSuccessBeep();
-            setDetailItem(found);
-            setIsDetailModalOpen(true);
-            showToast(`Código ${scannedCode} detectado via leitor USB: ${found.name}`);
-          } else {
-            soundManager.playErrorBeep();
-            setInitialBarcodeForNew(scannedCode);
-            setProductToEdit(null);
-            setIsProductModalOpen(true);
-            showToast(`Código ${scannedCode} lido não está cadastrado. Abrindo cadastro.`, 'info');
-          }
-        }
-        barcodeBufferRef.current = '';
-      } else if (e.key.length === 1) {
-        barcodeBufferRef.current += e.key;
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [items]);
+    },
+  });
 
   // Category CRUD Handlers
   const handleAddCategory = (newCat: string) => {
@@ -533,8 +437,7 @@ export default function App() {
       return;
     }
 
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Insumo',
       message: `Tem certeza que deseja excluir o cadastro do insumo "${product.name}" (SKU: ${product.sku})? O item será removido do catálogo e do estoque.`,
       confirmLabel: 'Sim, Excluir Insumo',
@@ -548,7 +451,7 @@ export default function App() {
         showToast(`Insumo "${product.name}" excluído com sucesso!`, 'info');
         setIsProductModalOpen(false);
         setIsDetailModalOpen(false);
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
@@ -563,8 +466,7 @@ export default function App() {
     const mov = movements.find(m => m.id === movementId);
     if (!mov) return;
 
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Movimentação de Estoque',
       message: `Tem certeza que deseja excluir o registro de movimentação de ${mov.type} do insumo "${mov.itemName}" (${Math.abs(mov.quantity)} un.)? O registro será removido e o saldo em estoque será estornado.`,
       confirmLabel: 'Sim, Excluir Movimentação',
@@ -610,7 +512,7 @@ export default function App() {
         });
 
         showToast(`Movimentação de ${mov.type} excluída e saldo estornado com sucesso.`, 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       }
     });
   };
@@ -861,8 +763,7 @@ export default function App() {
     if (!brand) return;
     const linkedStores = locations.filter(l => l.brand === brand.name && l.id !== 'loc-all');
     
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Marca',
       message: linkedStores.length > 0
         ? `A marca "${brand.name}" está associada a ${linkedStores.length} filial(is). Deseja realmente excluí-la do catálogo?`
@@ -876,7 +777,7 @@ export default function App() {
         storageService.deleteBrand(brandId);
         setBrands(storageService.getBrands());
         showToast(`Marca "${brand.name}" removida.`, 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       },
     });
   };
@@ -916,8 +817,7 @@ export default function App() {
     if (!division) return;
     const linkedStores = locations.filter(l => l.division === division.name && l.id !== 'loc-all');
 
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Divisão (Praça)',
       message: linkedStores.length > 0
         ? `A divisão "${division.name}" possui ${linkedStores.length} loja(s) vinculada(s). Deseja realmente excluí-la?`
@@ -931,7 +831,7 @@ export default function App() {
         storageService.deleteDivision(divisionId);
         setDivisions(storageService.getDivisions());
         showToast(`Divisão "${division.name}" removida.`, 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       },
     });
   };
@@ -971,8 +871,7 @@ export default function App() {
     if (!group) return;
     const linkedStores = locations.filter(l => l.networkGroup === group.name && l.id !== 'loc-all');
 
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Excluir Grupo de Rede',
       message: linkedStores.length > 0
         ? `O grupo "${group.name}" está vinculado a ${linkedStores.length} loja(s). Deseja realmente excluí-lo?`
@@ -986,15 +885,14 @@ export default function App() {
         storageService.deleteNetworkGroup(groupId);
         setNetworkGroups(storageService.getNetworkGroups());
         showToast(`Grupo "${group.name}" removido.`, 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       },
     });
   };
 
   // Reset to default dataset
   const handleResetData = () => {
-    setGenericConfirm({
-      isOpen: true,
+    confirm({
       title: 'Restaurar Dados de Demonstração',
       message: 'Deseja restaurar os dados originais de demonstração da Rede Stock Flow? Todos os itens, movimentações, filiais, marcas e divisões serão resetados para o padrão.',
       variant: 'warning',
@@ -1010,7 +908,7 @@ export default function App() {
         setCategories(storageService.getCategories());
         setActiveLocationId('loc-all');
         showToast('Dados de demonstração restaurados.', 'info');
-        setGenericConfirm(null);
+        closeConfirm();
       },
     });
   };
@@ -1043,35 +941,11 @@ export default function App() {
   return (
     <div className="h-screen h-[100dvh] bg-[#f4f6f5] flex flex-col text-slate-900 font-sans selection:bg-[#00b074] selection:text-white overflow-hidden">
       
-      {/* Mobile-only header (desktop has zero top header, everything in Sidebar) */}
-      <div className="lg:hidden shrink-0 bg-white text-slate-900 px-4 py-2.5 flex items-center justify-between border-b border-[#e8ecea] sticky top-0 z-20 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setIsMobileSidebarOpen(true)}
-            className="p-1.5 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-            aria-label="Abrir menu lateral"
-            title="Abrir Menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-sm text-slate-900 tracking-tight">Stock<span className="text-[#00b074]">Flow</span></span>
-            <span className="text-[10px] bg-[#e8f6f0] text-[#006950] border border-[#c1e8d6] px-1.5 py-0.5 rounded font-medium">
-              {locations.find(l => l.id === activeLocationId)?.name || 'Multiempresa'}
-            </span>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setIsScannerOpen(true)}
-          className="p-2 bg-[#00b074] hover:bg-[#009b66] text-white rounded-xl shadow-2xs transition-colors cursor-pointer"
-          title="Escanear Código de Barras"
-        >
-          <Barcode className="w-4 h-4" />
-        </button>
-      </div>
+      <MobileHeader
+        locationName={locations.find(l => l.id === activeLocationId)?.name || 'Multiempresa'}
+        onOpenMenu={() => setIsMobileSidebarOpen(true)}
+        onOpenScanner={() => setIsScannerOpen(true)}
+      />
 
       {/* Main App Layout: Sidebar + Active View */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -1364,20 +1238,7 @@ export default function App() {
         </main>
       </div>
 
-      {/* Footer System Info */}
-      <footer className="bg-white border-t border-slate-200 mt-12 py-4">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Rede Stock Flow v2.4 • Sistema Operacional de Gestão & Leitura Barcode</span>
-          </div>
-          <div className="flex items-center gap-4 text-[11px] font-mono">
-            <span>Sincronização: LocalStorage Real-Time</span>
-            <span>•</span>
-            <span>Operador: {operator}</span>
-          </div>
-        </div>
-      </footer>
+      <AppFooter operator={operator} />
 
       {/* Scanner Modal (Camera & Batch & Manual) */}
       <ScannerModal
@@ -1514,7 +1375,7 @@ export default function App() {
       {genericConfirm && (
         <ConfirmModal
           isOpen={genericConfirm.isOpen}
-          onClose={() => setGenericConfirm(null)}
+          onClose={() => closeConfirm()}
           title={genericConfirm.title}
           message={genericConfirm.message}
           detail={genericConfirm.detail}
@@ -1524,25 +1385,7 @@ export default function App() {
         />
       )}
 
-      {/* Notification Toast */}
-      {toast && (
-        <div className="fixed bottom-5 right-5 z-50 animate-bounce">
-          <div className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold border ${
-            toast.type === 'success' 
-              ? 'bg-slate-900 text-white border-slate-700' 
-              : toast.type === 'info'
-              ? 'bg-blue-900 text-white border-blue-700'
-              : 'bg-rose-900 text-white border-rose-700'
-          }`}>
-            {toast.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-            )}
-            <span>{toast.message}</span>
-          </div>
-        </div>
-      )}
+      <Toast toast={toast} />
 
     </div>
   );
