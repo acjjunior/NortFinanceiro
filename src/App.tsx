@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { InventoryItem, MovementType, StockMovement, WarehouseLocation, Brand, Division, NetworkGroup } from './types/inventory';
 import { storageService } from './services/storage';
 import { soundManager } from './utils/sound';
@@ -106,6 +106,10 @@ export default function App() {
 
   // Notification toast
   const { toast, showToast } = useToast();
+
+  // Espelho síncrono de `items` para calcular movimentações fora de updaters do React
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
 
   // Sync with localStorage
   useEffect(() => {
@@ -530,57 +534,57 @@ export default function App() {
     notes?: string;
     operator: string;
   }) => {
-    setItems(prevItems => {
-      const item = prevItems.find(i => i.id === movementData.itemId);
-      if (!item) return prevItems;
+    const prevItems = itemsRef.current;
+    const item = prevItems.find(i => i.id === movementData.itemId);
+    if (!item) return;
 
-      const newStocks = { ...item.stocks };
-      const currentLocStock = newStocks[movementData.locationId] ?? 0;
-      let previousStock = currentLocStock;
-      let newStock = currentLocStock;
+    const newStocks = { ...item.stocks };
+    const currentLocStock = newStocks[movementData.locationId] ?? 0;
+    let previousStock = currentLocStock;
+    let newStock = currentLocStock;
 
-      if (movementData.type === 'ENTRADA') {
-        newStock = currentLocStock + movementData.quantity;
-        newStocks[movementData.locationId] = newStock;
-      } else if (movementData.type === 'SAIDA') {
-        newStock = Math.max(0, currentLocStock - movementData.quantity);
-        newStocks[movementData.locationId] = newStock;
-      } else if (movementData.type === 'AJUSTE') {
-        newStock = currentLocStock + movementData.quantity;
-        newStocks[movementData.locationId] = newStock;
-      } else if (movementData.type === 'TRANSFERENCIA' && movementData.fromLocationId && movementData.toLocationId) {
-        const fromStock = newStocks[movementData.fromLocationId] ?? 0;
-        const toStock = newStocks[movementData.toLocationId] ?? 0;
-        newStocks[movementData.fromLocationId] = Math.max(0, fromStock - movementData.quantity);
-        newStocks[movementData.toLocationId] = toStock + movementData.quantity;
-        previousStock = fromStock;
-        newStock = newStocks[movementData.toLocationId];
-      }
+    if (movementData.type === 'ENTRADA') {
+      newStock = currentLocStock + movementData.quantity;
+      newStocks[movementData.locationId] = newStock;
+    } else if (movementData.type === 'SAIDA') {
+      newStock = Math.max(0, currentLocStock - movementData.quantity);
+      newStocks[movementData.locationId] = newStock;
+    } else if (movementData.type === 'AJUSTE') {
+      newStock = currentLocStock + movementData.quantity;
+      newStocks[movementData.locationId] = newStock;
+    } else if (movementData.type === 'TRANSFERENCIA' && movementData.fromLocationId && movementData.toLocationId) {
+      const fromStock = newStocks[movementData.fromLocationId] ?? 0;
+      const toStock = newStocks[movementData.toLocationId] ?? 0;
+      newStocks[movementData.fromLocationId] = Math.max(0, fromStock - movementData.quantity);
+      newStocks[movementData.toLocationId] = toStock + movementData.quantity;
+      previousStock = fromStock;
+      newStock = newStocks[movementData.toLocationId];
+    }
 
-      // Record movement ledger entry
-      const movementRecord: StockMovement = {
-        id: `mov-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        timestamp: new Date().toISOString(),
-        itemId: item.id,
-        itemSku: item.sku,
-        itemName: item.name,
-        type: movementData.type,
-        quantity: movementData.quantity,
-        locationId: movementData.locationId,
-        fromLocationId: movementData.fromLocationId,
-        toLocationId: movementData.toLocationId,
-        previousStock,
-        newStock,
-        reason: movementData.reason,
-        operator: movementData.operator,
-        documentNumber: movementData.documentNumber,
-        notes: movementData.notes,
-      };
+    const movementRecord: StockMovement = {
+      id: `mov-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      timestamp: new Date().toISOString(),
+      itemId: item.id,
+      itemSku: item.sku,
+      itemName: item.name,
+      type: movementData.type,
+      quantity: movementData.quantity,
+      locationId: movementData.locationId,
+      fromLocationId: movementData.fromLocationId,
+      toLocationId: movementData.toLocationId,
+      previousStock,
+      newStock,
+      reason: movementData.reason,
+      operator: movementData.operator,
+      documentNumber: movementData.documentNumber,
+      notes: movementData.notes,
+    };
 
-      setMovements(prevMovs => [movementRecord, ...prevMovs]);
-
-      return prevItems.map(i => i.id === item.id ? { ...item, stocks: newStocks, updatedAt: new Date().toISOString() } : i);
-    });
+    // Atualiza o espelho já, para que chamadas seguidas (ex.: auditoria em lote) somem corretamente
+    const updatedItems = prevItems.map(i => i.id === item.id ? { ...item, stocks: newStocks, updatedAt: new Date().toISOString() } : i);
+    itemsRef.current = updatedItems;
+    setItems(updatedItems);
+    setMovements(prevMovs => [movementRecord, ...prevMovs]);
 
     showToast(`Movimento registrado: ${movementData.type} (${movementData.quantity} un.)`);
   }, []);
@@ -671,18 +675,13 @@ export default function App() {
 
   const handleToggleStoreStatus = (storeId: string) => {
     if (storeId === 'loc-all') return;
-    setLocations(prevLocations => {
-      const updated = prevLocations.map(l => {
-        if (l.id === storeId) {
-          const nextStatus: 'ATIVA' | 'INATIVA' = l.status === 'ATIVA' ? 'INATIVA' : 'ATIVA';
-          showToast(`Loja ${l.name} alterada para ${nextStatus}.`, nextStatus === 'ATIVA' ? 'success' : 'info');
-          return { ...l, status: nextStatus };
-        }
-        return l;
-      });
-      storageService.saveLocations(updated);
-      return updated;
-    });
+    const store = locations.find(l => l.id === storeId);
+    if (!store) return;
+    const nextStatus: 'ATIVA' | 'INATIVA' = store.status === 'ATIVA' ? 'INATIVA' : 'ATIVA';
+    const updated = locations.map(l => l.id === storeId ? { ...l, status: nextStatus } : l);
+    setLocations(updated);
+    storageService.saveLocations(updated);
+    showToast(`Loja ${store.name} alterada para ${nextStatus}.`, nextStatus === 'ATIVA' ? 'success' : 'info');
   };
 
   // Delete Store Handlers (Uses dedicated in-app modal instead of blocked window.confirm/alert)
